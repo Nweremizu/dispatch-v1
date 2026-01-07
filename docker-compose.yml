@@ -1,0 +1,350 @@
+version: "3.9"
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+networks:
+  dispatch-public:
+    driver: bridge
+    name: dispatch-public
+  dispatch-internal:
+    driver: bridge
+    internal: true
+    name: dispatch-internal
+
+volumes:
+  redis-data:
+  postgres-data:
+  prometheus-data:
+  grafana-data:
+
+services:
+  # ============================================================
+  # API Gateway - NGINX with WebSocket Load Balancing
+  # ============================================================
+  gateway:
+    image: nginx:1.25-alpine
+    container_name: dispatch-gateway
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_PORT:-3000}:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/upstream.conf:/etc/nginx/conf.d/upstream.conf:ro
+    networks:
+      - dispatch-public
+      - dispatch-internal
+    depends_on:
+      backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ============================================================
+  # Node.js Backend Cluster (scalable replicas)
+  # ============================================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=${NODE_ENV:-production}
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-dispatch}:${POSTGRES_PASSWORD:-dispatch_secret}@postgres:5432/${POSTGRES_DB:-dispatch}
+      - WS_HEARTBEAT_INTERVAL=${WS_HEARTBEAT_INTERVAL:-30000}
+      - WS_HEARTBEAT_TIMEOUT=${WS_HEARTBEAT_TIMEOUT:-60000}
+      - MATCH_RADIUS_KM=${MATCH_RADIUS_KM:-5}
+      - GPS_UPDATE_BUFFER_SIZE=${GPS_UPDATE_BUFFER_SIZE:-100}
+      - BATCH_INSERT_SIZE=${BATCH_INSERT_SIZE:-500}
+    networks:
+      - dispatch-internal
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    deploy:
+      mode: replicated
+      replicas: ${BACKEND_REPLICAS:-3}
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 128M
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.js"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # ============================================================
+  # Redis - Hot Tier (Geo Index + Streams + Pub/Sub)
+  # ============================================================
+  redis:
+    image: redis:7.2-alpine
+    container_name: dispatch-redis
+    restart: unless-stopped
+    command: redis-server /usr/local/etc/redis/redis.conf
+    volumes:
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-data:/data
+    networks:
+      - dispatch-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # ============================================================
+  # PostgreSQL + PostGIS - Cold Tier (ACID Storage)
+  # ============================================================
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: dispatch-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-dispatch}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-dispatch_secret}
+      - POSTGRES_DB=${POSTGRES_DB:-dispatch}
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+      - ./postgres/indexes.sql:/docker-entrypoint-initdb.d/02-indexes.sql:ro
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - dispatch-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dispatch} -d ${POSTGRES_DB:-dispatch}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============================================================
+  # BullMQ Worker - Batch Processor (Redis -> PostGIS)
+  # ============================================================
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=${NODE_ENV:-production}
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-dispatch}:${POSTGRES_PASSWORD:-dispatch_secret}@postgres:5432/${POSTGRES_DB:-dispatch}
+      - BATCH_INSERT_SIZE=${BATCH_INSERT_SIZE:-500}
+      - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-5}
+    networks:
+      - dispatch-internal
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    deploy:
+      mode: replicated
+      replicas: ${WORKER_REPLICAS:-2}
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+    logging: *default-logging
+
+  # ============================================================
+  # Rider Simulator - Independent Load Generator
+  # Scale with: docker-compose up --scale simulator=10
+  # ============================================================
+  simulator:
+    build:
+      context: ./simulator
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - API_URL=http://gateway/api
+      - WS_URL=ws://gateway/ws
+      - RIDERS_PER_INSTANCE=${RIDERS_PER_INSTANCE:-1000}
+      - GPS_UPDATE_INTERVAL_MS=${GPS_UPDATE_INTERVAL_MS:-5000}
+      - SIMULATION_BOUNDS_LAT_MIN=${SIM_LAT_MIN:-6.4}
+      - SIMULATION_BOUNDS_LAT_MAX=${SIM_LAT_MAX:-6.6}
+      - SIMULATION_BOUNDS_LNG_MIN=${SIM_LNG_MIN:-3.3}
+      - SIMULATION_BOUNDS_LNG_MAX=${SIM_LNG_MAX:-3.5}
+    networks:
+      - dispatch-public
+    depends_on:
+      gateway:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+    logging: *default-logging
+    profiles:
+      - simulator
+
+  # ============================================================
+  # Redis Commander - Dev UI (optional)
+  # ============================================================
+  redis-ui:
+    image: rediscommander/redis-commander:latest
+    container_name: dispatch-redis-ui
+    environment:
+      - REDIS_HOSTS=local:redis:6379
+    ports:
+      - "${REDIS_UI_PORT:-8081}:8081"
+    networks:
+      - dispatch-internal
+    depends_on:
+      - redis
+    profiles:
+      - dev
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+
+  # ============================================================
+  # Matching Benchmark (one-shot)
+  # Run: docker compose --profile bench up --build bench-matching
+  # ============================================================
+  bench-matching:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.bench
+    restart: "no"
+    environment:
+      - NODE_ENV=production
+      - REDIS_URL=redis://redis:6379
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-dispatch}:${POSTGRES_PASSWORD:-dispatch_secret}@postgres:5432/${POSTGRES_DB:-dispatch}
+      - MATCH_USE_REDIS_GEO=true
+      - BENCH_SEED_REDIS_GEO=true
+      - BENCH_DRIVERS=${BENCH_DRIVERS:-10000}
+      - BENCH_REQUESTS=${BENCH_REQUESTS:-10000}
+      - BENCH_LAT_MIN=${SIM_LAT_MIN:-6.4}
+      - BENCH_LAT_MAX=${SIM_LAT_MAX:-6.6}
+      - BENCH_LNG_MIN=${SIM_LNG_MIN:-3.3}
+      - BENCH_LNG_MAX=${SIM_LNG_MAX:-3.5}
+    command: ["npm", "run", "-s", "bench:matching"]
+    networks:
+      - dispatch-internal
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    profiles:
+      - bench
+
+  # ============================================================
+  # Observability (Prometheus + Grafana)
+  # Run: docker compose --profile observability up -d
+  # ============================================================
+  prometheus:
+    image: prom/prometheus:v2.49.1
+    container_name: dispatch-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-24h}
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - dispatch-public
+      - dispatch-internal
+    depends_on:
+      backend:
+        condition: service_started
+    logging: *default-logging
+    profiles:
+      - observability
+
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: dispatch-grafana
+    restart: unless-stopped
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "${GRAFANA_PORT:-3005}:3000"
+    networks:
+      - dispatch-public
+      - dispatch-internal
+    depends_on:
+      - prometheus
+    logging: *default-logging
+    profiles:
+      - observability
+
+  # ============================================================
+  # Simple Frontend (static) - UI mimic
+  # Run: docker compose --profile ui up -d
+  # ============================================================
+  ui:
+    image: nginx:1.25-alpine
+    container_name: dispatch-ui
+    restart: unless-stopped
+    ports:
+      - "${UI_PORT:-3006}:80"
+    volumes:
+      - ./frontend:/usr/share/nginx/html:ro
+    networks:
+      - dispatch-public
+    depends_on:
+      gateway:
+        condition: service_healthy
+    logging: *default-logging
+    profiles:
+      - ui

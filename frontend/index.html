@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dispatch V1 — UI Mimic</title>
+    <style>
+      :root {
+        color-scheme: light;
+      }
+
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial,
+          sans-serif;
+        line-height: 1.4;
+      }
+
+      header {
+        padding: 16px;
+        border-bottom: 1px solid #e5e7eb;
+      }
+
+      main {
+        padding: 16px;
+        display: grid;
+        gap: 16px;
+        max-width: 1100px;
+        margin: 0 auto;
+      }
+
+      section {
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+        padding: 12px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      h2 {
+        margin: 0 0 8px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(12, 1fr);
+        gap: 8px;
+        align-items: end;
+      }
+
+      .col-12 {
+        grid-column: span 12;
+      }
+      .col-6 {
+        grid-column: span 6;
+      }
+      .col-4 {
+        grid-column: span 4;
+      }
+      .col-3 {
+        grid-column: span 3;
+      }
+      .col-2 {
+        grid-column: span 2;
+      }
+      .col-1 {
+        grid-column: span 1;
+      }
+
+      label {
+        display: grid;
+        gap: 4px;
+        font-size: 12px;
+      }
+
+      input,
+      select {
+        padding: 8px;
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        font-size: 13px;
+      }
+
+      button {
+        padding: 8px 10px;
+        border: 1px solid #d1d5db;
+        border-radius: 6px;
+        background: #fff;
+        cursor: pointer;
+        font-size: 13px;
+      }
+
+      button:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+
+      .row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .status {
+        font-size: 13px;
+      }
+
+      pre {
+        margin: 0;
+        padding: 10px;
+        background: #f9fafb;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+        overflow: auto;
+        max-height: 340px;
+        font-size: 12px;
+      }
+
+      @media (max-width: 900px) {
+        .col-6,
+        .col-4,
+        .col-3,
+        .col-2,
+        .col-1 {
+          grid-column: span 12;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Dispatch V1 — UI Mimic</h1>
+    </header>
+
+    <main>
+      <section>
+        <h2>Connection</h2>
+        <div class="grid">
+          <label class="col-6">
+            Gateway HTTP base
+            <input id="gatewayBase" value="http://localhost:3000" />
+          </label>
+          <label class="col-6">
+            Gateway WS URL
+            <input id="gatewayWs" value="ws://localhost:3000/ws" />
+          </label>
+          <div class="col-12 row">
+            <button id="btnCheck">Check /health /ready /metrics</button>
+            <span id="statusText" class="status"></span>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>WebSocket</h2>
+        <div class="grid">
+          <label class="col-4">
+            Rider ID
+            <input id="riderId" value="rider-1" />
+          </label>
+          <label class="col-4">
+            Type
+            <select id="wsType">
+              <option value="rider" selected>rider</option>
+              <option value="user">user</option>
+            </select>
+          </label>
+          <div class="col-4 row">
+            <button id="btnWsConnect">Connect</button>
+            <button id="btnWsAuth" disabled>Auth</button>
+            <button id="btnWsClose" disabled>Close</button>
+          </div>
+
+          <label class="col-3">
+            Lat
+            <input id="lat" type="number" step="0.000001" value="6.50" />
+          </label>
+          <label class="col-3">
+            Lng
+            <input id="lng" type="number" step="0.000001" value="3.40" />
+          </label>
+          <label class="col-2">
+            Speed
+            <input id="speed" type="number" step="0.1" value="0" />
+          </label>
+          <label class="col-2">
+            Heading
+            <input id="heading" type="number" step="1" value="0" />
+          </label>
+          <label class="col-2">
+            Accuracy
+            <input id="accuracy" type="number" step="0.1" value="10" />
+          </label>
+
+          <div class="col-12 row">
+            <button id="btnWsLocation" disabled>Send location</button>
+            <button id="btnWsHeartbeat" disabled>Heartbeat</button>
+            <button id="btnWsSubscribe" disabled>Subscribe area</button>
+            <button id="btnWsTripAccept" disabled>Trip accept</button>
+            <button id="btnWsTripComplete" disabled>Trip complete</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>HTTP telemetry</h2>
+        <div class="grid">
+          <div class="col-12 row">
+            <button id="btnHttpTelemetry">POST /api/telemetry</button>
+            <button id="btnHttpBatch">POST /api/telemetry/batch (10)</button>
+            <button id="btnTelemetryHealth">GET /api/telemetry/health</button>
+            <button id="btnTelemetryMetrics">GET /api/telemetry/metrics</button>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2>Log</h2>
+        <div class="row">
+          <button id="btnClear">Clear</button>
+        </div>
+        <pre id="log"></pre>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

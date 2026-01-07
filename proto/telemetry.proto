@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package dispatch.telemetry;
+
+option optimize_for = SPEED;
+
+message Location {
+  double latitude = 1;
+  double longitude = 2;
+  float accuracy = 3;
+  float speed = 4;
+  float heading = 5;
+  float altitude = 6;
+}
+
+message TelemetryUpdate {
+  string rider_id = 1;
+  Location location = 2;
+  int64 timestamp = 3;
+  RiderStatus status = 4;
+  int32 battery_level = 5;
+  NetworkType network_type = 6;
+}
+
+message TelemetryBatch {
+  repeated TelemetryUpdate updates = 1;
+  int64 batch_timestamp = 2;
+  string source_instance = 3;
+}
+
+enum RiderStatus {
+  RIDER_STATUS_UNKNOWN = 0;
+  RIDER_STATUS_OFFLINE = 1;
+  RIDER_STATUS_AVAILABLE = 2;
+  RIDER_STATUS_BUSY = 3;
+  RIDER_STATUS_ON_TRIP = 4;
+}
+
+enum NetworkType {
+  NETWORK_TYPE_UNKNOWN = 0;
+  NETWORK_TYPE_WIFI = 1;
+  NETWORK_TYPE_4G = 2;
+  NETWORK_TYPE_3G = 3;
+  NETWORK_TYPE_2G = 4;
+}
+
+message TelemetryResponse {
+  bool success = 1;
+  string message = 2;
+  int64 server_timestamp = 3;
+  repeated ServerCommand commands = 4;
+}
+
+message ServerCommand {
+  CommandType type = 1;
+  string payload = 2;
+}
+
+enum CommandType {
+  COMMAND_TYPE_UNKNOWN = 0;
+  COMMAND_TYPE_FORCE_REFRESH = 1;
+  COMMAND_TYPE_UPDATE_STATUS = 2;
+  COMMAND_TYPE_NEW_TRIP_REQUEST = 3;
+  COMMAND_TYPE_TRIP_CANCELLED = 4;
+}
+
+message MatchRequest {
+  string user_id = 1;
+  Location pickup_location = 2;
+  Location dropoff_location = 3;
+  VehicleType vehicle_type = 4;
+  float max_radius_km = 5;
+  int64 timestamp = 6;
+}
+
+enum VehicleType {
+  VEHICLE_TYPE_ANY = 0;
+  VEHICLE_TYPE_BIKE = 1;
+  VEHICLE_TYPE_CAR = 2;
+  VEHICLE_TYPE_VAN = 3;
+  VEHICLE_TYPE_TRUCK = 4;
+}
+
+message MatchResponse {
+  bool success = 1;
+  string message = 2;
+  MatchedRider rider = 3;
+  string trip_id = 4;
+  int32 eta_seconds = 5;
+  int32 match_latency_ms = 6;
+}
+
+message MatchedRider {
+  string rider_id = 1;
+  string name = 2;
+  Location location = 3;
+  float distance_km = 4;
+  float rating = 5;
+  VehicleType vehicle_type = 6;
+  string phone = 7;
+}
+
+message WebSocketMessage {
+  MessageType type = 1;
+  bytes payload = 2;
+  int64 timestamp = 3;
+  string correlation_id = 4;
+}
+
+enum MessageType {
+  MESSAGE_TYPE_UNKNOWN = 0;
+  MESSAGE_TYPE_PING = 1;
+  MESSAGE_TYPE_PONG = 2;
+  MESSAGE_TYPE_TELEMETRY = 3;
+  MESSAGE_TYPE_MATCH_REQUEST = 4;
+  MESSAGE_TYPE_MATCH_RESPONSE = 5;
+  MESSAGE_TYPE_TRIP_UPDATE = 6;
+  MESSAGE_TYPE_RIDER_COMMAND = 7;
+  MESSAGE_TYPE_ERROR = 8;
+}
