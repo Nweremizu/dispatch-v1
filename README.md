@@ -12,8 +12,11 @@ Dispatch V1 is a geo-spatial dispatch engine (Uber-for-logistics style) designed
 - Metrics stack: [observability/README.md](observability/README.md)
 - Protobuf schema: [proto/README.md](proto/README.md)
 - UI mimic: [frontend/README.md](frontend/README.md)
+- Architecture diagrams: [docs/architecture.md](docs/architecture.md)
 
 ## Architecture
+
+Detailed diagrams (Eraser placeholders + Mermaid sources): [docs/architecture.md](docs/architecture.md)
 
 ```text
 Public:  Simulator  -->  Gateway (NGINX)  -->  Internal: Backend <-> Redis <-> Worker <-> PostGIS
